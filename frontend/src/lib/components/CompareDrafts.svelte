@@ -94,6 +94,9 @@
 		 * actionable. Other users' rows (shown when "Show all drafts" is on) are
 		 * view-only: you can't deploy/discard someone else's draft. */
 		mine: boolean
+		/** Fork only: true when this draft is identical to the parent's (inherited
+		 * on fork, never edited here). Drives "Hide unchanged drafts". */
+		unchanged_from_parent?: boolean
 	}
 	function getItemKey(kind: string, path: string): string {
 		return `${kind}:${path}`
@@ -133,10 +136,17 @@
 	let showAll = $state(false)
 	const allDrafts = useWorkspaceDrafts(
 		() => (showAll ? currentWorkspaceId : undefined),
-		() => true
+		() => true,
+		() => (isFork ? parentWorkspaceId : undefined)
 	)
 	const sourceItems = $derived(showAll ? allDrafts.items : draftItems)
 	const loading = $derived(showAll ? allDrafts.loading : draftsLoading)
+
+	// "Hide unchanged drafts" (fork only, on by default): a fork inherits its
+	// parent's drafts on creation, so they show up here as deployable even though
+	// they're unrelated to the fork's own work. Each row carries
+	// `unchanged_from_parent` (identical to the parent's draft) — hide those.
+	let hideUnchanged = $state(true)
 
 	// The list (and, in the default view, the Draft Count) come from the Workspace
 	// Drafts module; deploy/discard invalidate the resource, so the list refetches
@@ -165,9 +175,12 @@
 	}
 
 	// The backend already returns exactly the rows for the current view (own +
-	// legacy, or every user's with "Show all drafts"), so there's no client-side
-	// filtering — `visibleItems` is just the mapped list.
-	const visibleItems = $derived(items)
+	// legacy, or every user's with "Show all drafts"). The only client-side
+	// filter is "Hide unchanged drafts" (fork only): drop drafts identical to the
+	// parent's, which were inherited on fork and aren't part of the fork's changes.
+	const visibleItems = $derived(
+		isFork && hideUnchanged ? items.filter((i) => i.unchanged_from_parent !== true) : items
+	)
 
 	// A row is actionable when it isn't already deployed this session, the user has
 	// write permission, AND it's their own draft (you can't deploy someone else's
@@ -546,20 +559,35 @@
 			onDeselectAll={deselectAll}
 			emptyMessage={loading
 				? 'Loading drafts…'
-				: showAll
-					? 'No drafts in this workspace'
-					: 'No drafts you authored in this workspace'}
+				: isFork && hideUnchanged && items.length > 0
+					? 'All drafts are unchanged from the parent workspace. Turn off "Hide unchanged drafts" to show them.'
+					: showAll
+						? 'No drafts in this workspace'
+						: 'No drafts you authored in this workspace'}
 		>
 			{#snippet selectAllActions()}
-				<Toggle
-					bind:checked={showAll}
-					size="xs"
-					options={{
-						right: 'Show all drafts',
-						rightTooltip:
-							"Show every user's drafts in this workspace, not just yours. Others' drafts are view-only — you can only deploy or discard your own."
-					}}
-				/>
+				<div class="flex items-center gap-4">
+					{#if isFork}
+						<Toggle
+							bind:checked={hideUnchanged}
+							size="xs"
+							options={{
+								right: 'Hide unchanged drafts',
+								rightTooltip:
+									"Hide drafts identical to the parent workspace. A fork inherits the parent's drafts when it's created; those are unrelated to the changes made in this fork."
+							}}
+						/>
+					{/if}
+					<Toggle
+						bind:checked={showAll}
+						size="xs"
+						options={{
+							right: 'Show all drafts',
+							rightTooltip:
+								"Show every user's drafts in this workspace, not just yours. Others' drafts are view-only — you can only deploy or discard your own."
+						}}
+					/>
+				</div>
 			{/snippet}
 
 			{#snippet header()}
